@@ -348,7 +348,7 @@ async fn registry_settings_dir(
         .map_err(|e| config_error(&format!("Cannot find the settings dir {}: {}", settings, e)))
 }
 
-async fn registry_str(
+pub(crate) async fn registry_str(
     pool: &SqlitePool,
     registry_id: &str,
 ) -> Result<Option<String>, (serde_json::Value, i32)> {
