@@ -14,7 +14,7 @@
 
 mod common;
 
-use common::{mp3_file, mp3_frame, vbr_frames, JOINT_STEREO, STEREO};
+use common::{mp3_file, mp3_frame, mp3_frame_mpeg2, vbr_frames, JOINT_STEREO, STEREO};
 use rbx::mpeg::{self, Position};
 
 /// A LAME VBR file: the Xing frame (same header as the audio) and `count` audio frames.
@@ -178,6 +178,24 @@ fn cbr_at_other_sample_rates_has_no_positions() {
     let index = mpeg::index(&file).unwrap();
     assert_eq!(
         index.position(500),
+        Position {
+            mpeg_frame: 0,
+            abs: 0
+        }
+    );
+}
+
+/// A CBR MPEG-2 mp3 (22.05 kHz) also has no positions: rekordbox wrote 0 for one in the library.
+#[test]
+fn cbr_mpeg2_has_no_positions() {
+    let frames: Vec<_> = (0..40)
+        .map(|_| mp3_frame_mpeg2(160, 22050, JOINT_STEREO))
+        .collect();
+    let (_, file) = mp3_file(&frames);
+
+    let index = mpeg::index(&file).unwrap();
+    assert_eq!(
+        index.position(749),
         Position {
             mpeg_frame: 0,
             abs: 0

@@ -14,12 +14,16 @@ const FRAME_BOUNDARY_SLACK: i64 = 30;
 const SAMPLES_PER_FRAME: i64 = 1152;
 /// The only sample rate checked against positions rekordbox wrote.
 const CHECKED_SAMPLE_RATE: i64 = 44100;
-/// MPEG-1 sample rates by the header's sample rate index.
-const SAMPLE_RATES: [i64; 3] = [44100, 48000, 32000];
-/// MPEG-1 Layer III bitrates (kbps) by the header's bitrate index.
-const BITRATES_KBPS: [i64; 15] = [
+/// Sample rates by the header's sample rate index: MPEG-1, MPEG-2 and MPEG-2.5.
+const SAMPLE_RATES_MPEG1: [i64; 3] = [44100, 48000, 32000];
+const SAMPLE_RATES_MPEG2: [i64; 3] = [22050, 24000, 16000];
+const SAMPLE_RATES_MPEG25: [i64; 3] = [11025, 12000, 8000];
+/// Layer III bitrates (kbps) by the header's bitrate index: MPEG-1, and MPEG-2 / 2.5.
+const BITRATES_KBPS_MPEG1: [i64; 15] = [
     0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
 ];
+const BITRATES_KBPS_MPEG2: [i64; 15] =
+    [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 /// Header bits that stay the same through one stream:
 /// sync, MPEG version, layer, sample rate and channel mode.
 /// Bitrate, padding and mode extension change from frame to frame.
@@ -54,23 +58,31 @@ struct Frame {
     sample_rate: i64,
 }
 
-/// Reads the MPEG-1 Layer III frame header at `at`, if there is one.
+/// Reads the Layer III frame header at `at`, if there is one.
 fn frame_at(file: &[u8], at: usize) -> Option<Frame> {
     let bytes = file.get(at..at + 4)?;
     let header = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    // sync (11 bits), MPEG-1 (11), Layer III (01)
-    if header >> 17 != 0x7FFD {
+    // sync (11 bits), Layer III (01)
+    if header >> 21 != 0x7FF || header >> 17 & 0x3 != 0x1 {
         return None;
     }
-    let bitrate = *BITRATES_KBPS.get((header >> 12 & 0xF) as usize)? * 1000;
-    let sample_rate = *SAMPLE_RATES.get((header >> 10 & 0x3) as usize)?;
+    // MPEG version: 11 = MPEG-1, 10 = MPEG-2, 00 = MPEG-2.5
+    // MPEG-2 / 2.5 frames hold 576 samples instead of 1152, so half the bytes per bitrate.
+    let (bitrates, sample_rates, bytes_per_bitrate) = match header >> 19 & 0x3 {
+        0b11 => (&BITRATES_KBPS_MPEG1, &SAMPLE_RATES_MPEG1, 144),
+        0b10 => (&BITRATES_KBPS_MPEG2, &SAMPLE_RATES_MPEG2, 72),
+        0b00 => (&BITRATES_KBPS_MPEG2, &SAMPLE_RATES_MPEG25, 72),
+        _ => return None,
+    };
+    let bitrate = *bitrates.get((header >> 12 & 0xF) as usize)? * 1000;
+    let sample_rate = *sample_rates.get((header >> 10 & 0x3) as usize)?;
     if bitrate == 0 {
         return None;
     }
     let padding = (header >> 9 & 1) as usize;
     Some(Frame {
         offset: at,
-        len: (144 * bitrate / sample_rate) as usize + padding,
+        len: (bytes_per_bitrate * bitrate / sample_rate) as usize + padding,
         header,
         bitrate,
         sample_rate,
@@ -95,14 +107,14 @@ pub fn index(file: &[u8]) -> Result<Index, String> {
     // but keeps LAME's, which has the same header as the audio.
     let start = (0..frames.len().saturating_sub(1))
         .find(|&i| frames[i].header & SAME_STREAM == frames[i + 1].header & SAME_STREAM)
-        .ok_or("no MPEG-1 Layer III frames in the file")?;
+        .ok_or("no MPEG Layer III frames in the file")?;
     let trusted = frames[start..]
         .windows(2)
         .take(FRAMES_TO_TRUST - 1)
         .filter(|w| w[0].offset + w[0].len == w[1].offset)
         .count();
     if trusted < FRAMES_TO_TRUST - 1 {
-        return Err("no MPEG-1 Layer III stream in the file".into());
+        return Err("no MPEG Layer III stream in the file".into());
     }
     // The frame before the audio may be a Xing / Info frame with its own bitrate
     let audio = &frames[start + 1..];

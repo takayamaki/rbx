@@ -343,3 +343,25 @@ pub fn vbr_frames(count: usize, mode: u8) -> Vec<Vec<u8>> {
         .map(|i| mp3_frame(rates[i % rates.len()], 44100, mode, None))
         .collect()
 }
+
+/// One MPEG-2 Layer III frame (22.05 / 24 / 16 kHz, 576 samples) with a zero body.
+pub fn mp3_frame_mpeg2(kbps: u32, sample_rate: u32, mode: u8) -> Vec<u8> {
+    let bitrate_index = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+        .iter()
+        .position(|&b| b == kbps)
+        .expect("MPEG-2 Layer III bitrate") as u8;
+    let rate_index = match sample_rate {
+        22050 => 0u8,
+        24000 => 1,
+        16000 => 2,
+        _ => panic!("MPEG-2 sample rate"),
+    };
+    let len = (72 * kbps * 1000 / sample_rate) as usize;
+    let mut frame = vec![0u8; len];
+    // sync, MPEG-2, Layer III, no CRC
+    frame[0] = 0xFF;
+    frame[1] = 0xF3;
+    frame[2] = bitrate_index << 4 | rate_index << 2;
+    frame[3] = mode << 6;
+    frame
+}
