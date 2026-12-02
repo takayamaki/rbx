@@ -48,15 +48,34 @@ fn lame_vbr_points_8_frames_before_the_cue() {
 
 /// InMpegFrame is InFrame / 2 (1/75 s), rounded down.
 #[test]
-#[ignore = "not written yet"]
-fn mpeg_frame_is_half_of_the_cue_frame() {}
+fn mpeg_frame_is_half_of_the_cue_frame() {
+    let (_, file) = lame_vbr(1200);
+    let index = mpeg::index(&file).unwrap();
+
+    // Pairs rekordbox wrote: 14957 ms = InFrame 2243 → 1121, 29285 ms = InFrame 4392 → 2196
+    assert_eq!(index.position(14957).mpeg_frame, 1121);
+    assert_eq!(index.position(29285).mpeg_frame, 2196);
+}
 
 // --- CBR mp3 ---
 
 /// A CBR mp3 has no positions: both are 0.
 #[test]
-#[ignore = "not written yet"]
-fn cbr_has_no_positions() {}
+fn cbr_has_no_positions() {
+    let frames: Vec<_> = (0..40)
+        .map(|_| mp3_frame(320, 44100, JOINT_STEREO, None))
+        .collect();
+    let (_, file) = mp3_file(&frames);
+    let index = mpeg::index(&file).unwrap();
+
+    assert_eq!(
+        index.position(500),
+        Position {
+            mpeg_frame: 0,
+            abs: 0
+        }
+    );
+}
 
 // --- file layouts ---
 

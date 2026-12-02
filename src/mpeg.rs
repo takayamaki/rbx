@@ -26,25 +26,37 @@ pub struct Position {
 pub struct Index {
     /// Byte offset of each frame in the file.
     offsets: Vec<i64>,
+    /// rekordbox keeps no positions for CBR files.
+    vbr: bool,
 }
 
 /// Reads the frames of an mp3 file.
 pub fn index(file: &[u8]) -> Result<Index, String> {
     let mut offsets = Vec::new();
+    let mut bitrates = Vec::new();
     let mut at = 0usize;
     while at + 4 <= file.len() {
         let header = u32::from_be_bytes([file[at], file[at + 1], file[at + 2], file[at + 3]]);
         let bitrate = BITRATES_KBPS[(header >> 12 & 0xF) as usize] * 1000;
         let len = (144 * bitrate / SAMPLE_RATE) as usize;
         offsets.push(at as i64);
+        bitrates.push(bitrate);
         at += len;
     }
-    Ok(Index { offsets })
+    // The first frame may be a Xing / Info frame with its own bitrate
+    let vbr = bitrates.iter().skip(1).any(|&b| b != bitrates[1]);
+    Ok(Index { offsets, vbr })
 }
 
 impl Index {
     /// Where a cue at `msec` is inside the file.
     pub fn position(&self, msec: i64) -> Position {
+        if !self.vbr {
+            return Position {
+                mpeg_frame: 0,
+                abs: 0,
+            };
+        }
         let mpeg_frame = msec * 150 / 1000 / 2;
         let sample = mpeg_frame * SAMPLE_RATE / 75;
         let frame = (sample / SAMPLES_PER_FRAME - PREROLL_FRAMES).max(0) as usize;
