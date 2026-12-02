@@ -168,8 +168,14 @@ MEMORY CUE の桃は明るい赤紫（HOT CUE の violet に近い）なので�
 
 CUE は rekordbox と同じ形で書く。
 djmdCue の行に加えて、曲ごとの `contentCue`（その曲の全 CUE の JSON）と `djmdContent.CueUpdated` も更新する。
+mp3 の曲では、rekordbox は CUE ごとにファイル内の位置も持つ
+（`InMpegFrame` / `InMpegAbs`：デコードを始めるフレーム。CUE の 8 フレーム手前）。
+rbx はファイル（`FolderPath`。`backup create` と同じくドライブのマウントからたどる）を読んで計算する。
+CBR のファイルでは rekordbox と同じく 0 を書く。
+規則は、あるライブラリで rekordbox が書いた位置 136 件（VBR、44.1kHz）すべてと照合して求めた。
+44.1kHz 以外の VBR は照合できる手本が無かったので断る。
 未対応:
-mp3 / FLAC への CUE の配置（rekordbox はファイル内のオフセットも持つため）。
+FLAC への CUE の配置（rekordbox はシーク情報も持つため）。
 
 ### tracks grid（ビートグリッド）
 
