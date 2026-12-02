@@ -9,6 +9,10 @@ const PREROLL_FRAMES: i64 = 8;
 /// Samples in one MPEG-1 Layer III frame.
 const SAMPLES_PER_FRAME: i64 = 1152;
 const SAMPLE_RATE: i64 = 44100;
+/// Header bits that stay the same through one stream:
+/// sync, MPEG version, layer, sample rate and channel mode.
+/// Bitrate, padding and mode extension change from frame to frame.
+const SAME_STREAM: u32 = 0xFFFE_0CC0;
 const BITRATES_KBPS: [i64; 15] = [
     0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
 ];
@@ -33,6 +37,7 @@ pub struct Index {
 /// Reads the frames of an mp3 file.
 pub fn index(file: &[u8]) -> Result<Index, String> {
     let mut offsets = Vec::new();
+    let mut headers = Vec::new();
     let mut bitrates = Vec::new();
     let mut at = id3_size(file);
     while at + 4 <= file.len() {
@@ -46,12 +51,23 @@ pub fn index(file: &[u8]) -> Result<Index, String> {
         let padding = (header >> 9 & 1) as usize;
         let len = (144 * bitrate / SAMPLE_RATE) as usize + padding;
         offsets.push(at as i64);
+        headers.push(header);
         bitrates.push(bitrate);
         at += len;
     }
-    // The first frame may be a Xing / Info frame with its own bitrate
-    let vbr = bitrates.iter().skip(1).any(|&b| b != bitrates[1]);
-    Ok(Index { offsets, vbr })
+    // rekordbox starts at the first frame whose header matches the next one.
+    // This skips the Xing frame ffmpeg writes ("stereo" before "joint stereo" audio)
+    // but keeps LAME's, which has the same header as the audio.
+    let start = (0..headers.len().saturating_sub(1))
+        .find(|&i| headers[i] & SAME_STREAM == headers[i + 1] & SAME_STREAM)
+        .unwrap_or(0);
+    // The frame before the audio may be a Xing / Info frame with its own bitrate
+    let audio = &bitrates[(start + 1).min(bitrates.len())..];
+    let vbr = audio.iter().any(|&b| b != audio[0]);
+    Ok(Index {
+        offsets: offsets.split_off(start),
+        vbr,
+    })
 }
 
 /// Bytes taken by an ID3v2 tag at the start of the file (0 without one).

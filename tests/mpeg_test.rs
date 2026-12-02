@@ -14,7 +14,7 @@
 
 mod common;
 
-use common::{mp3_file, mp3_frame, vbr_frames, JOINT_STEREO};
+use common::{mp3_file, mp3_frame, vbr_frames, JOINT_STEREO, STEREO};
 use rbx::mpeg::{self, Position};
 
 /// A LAME VBR file: the Xing frame (same header as the audio) and `count` audio frames.
@@ -94,13 +94,24 @@ fn offsets_start_after_the_id3_tag() {
 
 /// A VBR mp3 without a Xing frame counts from its first frame.
 #[test]
-#[ignore = "not written yet"]
-fn vbr_without_xing_counts_from_the_first_frame() {}
+fn vbr_without_xing_counts_from_the_first_frame() {
+    let (offsets, file) = mp3_file(&vbr_frames(40, JOINT_STEREO));
+    let index = mpeg::index(&file).unwrap();
+
+    assert_eq!(index.position(500).abs, offsets[10]);
+}
 
 /// ffmpeg's Xing frame has another channel mode than the audio frames, so counting starts after it.
 #[test]
-#[ignore = "not written yet"]
-fn ffmpeg_xing_frame_is_not_counted() {}
+fn ffmpeg_xing_frame_is_not_counted() {
+    let mut frames = vec![mp3_frame(64, 44100, STEREO, Some("Xing"))];
+    frames.extend(vbr_frames(40, JOINT_STEREO));
+    let (offsets, file) = mp3_file(&frames);
+    let index = mpeg::index(&file).unwrap();
+
+    // Frame 10 counting from the first audio frame, as an offset from that frame
+    assert_eq!(index.position(500).abs, offsets[11] - offsets[1]);
+}
 
 /// A cue in the first 8 frames points at the first frame (InMpegAbs 0).
 #[test]
