@@ -157,10 +157,40 @@ fn cue_just_before_a_frame_boundary() {
 
 /// A VBR mp3 at a sample rate other than 44.1 kHz is refused: no rekordbox sample to check against.
 #[test]
-#[ignore = "not written yet"]
-fn refuses_vbr_at_other_sample_rates() {}
+fn refuses_vbr_at_other_sample_rates() {
+    let frames: Vec<_> = (0..40)
+        .map(|i| mp3_frame([128, 192][i % 2], 48000, JOINT_STEREO, None))
+        .collect();
+    let (_, file) = mp3_file(&frames);
+
+    let error = mpeg::index(&file).err().unwrap();
+    assert!(error.contains("48000"), "{}", error);
+}
+
+/// A CBR mp3 at 48 kHz is fine: it has no positions anyway.
+#[test]
+fn cbr_at_other_sample_rates_has_no_positions() {
+    let frames: Vec<_> = (0..40)
+        .map(|_| mp3_frame(192, 48000, JOINT_STEREO, None))
+        .collect();
+    let (_, file) = mp3_file(&frames);
+
+    let index = mpeg::index(&file).unwrap();
+    assert_eq!(
+        index.position(500),
+        Position {
+            mpeg_frame: 0,
+            abs: 0
+        }
+    );
+}
 
 /// A file with no MPEG frames (e.g. an m4a listed as mp3) is refused.
 #[test]
-#[ignore = "not written yet"]
-fn refuses_a_file_without_mpeg_frames() {}
+fn refuses_a_file_without_mpeg_frames() {
+    // The start of an m4a file
+    let mut file = b"\x00\x00\x00\x20ftypM4A \x00\x00\x02\x00M4A isommp42".to_vec();
+    file.extend([0u8; 4000]);
+
+    assert!(mpeg::index(&file).is_err());
+}
