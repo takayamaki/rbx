@@ -1,0 +1,56 @@
+//! Positions inside an mp3 file that rekordbox keeps with each cue
+//! (djmdCue InMpegFrame / InMpegAbs, OutMpegFrame / OutMpegAbs).
+//!
+//! The rules were found by matching cue positions rekordbox wrote against the files' frames
+//! (see tests/mpeg_test.rs).
+
+/// rekordbox starts decoding this many frames before the cue.
+const PREROLL_FRAMES: i64 = 8;
+/// Samples in one MPEG-1 Layer III frame.
+const SAMPLES_PER_FRAME: i64 = 1152;
+const SAMPLE_RATE: i64 = 44100;
+const BITRATES_KBPS: [i64; 15] = [
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+];
+
+/// A cue's position inside an mp3 file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    /// The cue position in 1/75 s.
+    pub mpeg_frame: i64,
+    /// The byte offset of the frame rekordbox starts decoding from.
+    pub abs: i64,
+}
+
+/// The frames of an mp3 file, read once to place any number of cues.
+pub struct Index {
+    /// Byte offset of each frame in the file.
+    offsets: Vec<i64>,
+}
+
+/// Reads the frames of an mp3 file.
+pub fn index(file: &[u8]) -> Result<Index, String> {
+    let mut offsets = Vec::new();
+    let mut at = 0usize;
+    while at + 4 <= file.len() {
+        let header = u32::from_be_bytes([file[at], file[at + 1], file[at + 2], file[at + 3]]);
+        let bitrate = BITRATES_KBPS[(header >> 12 & 0xF) as usize] * 1000;
+        let len = (144 * bitrate / SAMPLE_RATE) as usize;
+        offsets.push(at as i64);
+        at += len;
+    }
+    Ok(Index { offsets })
+}
+
+impl Index {
+    /// Where a cue at `msec` is inside the file.
+    pub fn position(&self, msec: i64) -> Position {
+        let mpeg_frame = msec * 150 / 1000 / 2;
+        let sample = mpeg_frame * SAMPLE_RATE / 75;
+        let frame = (sample / SAMPLES_PER_FRAME - PREROLL_FRAMES).max(0) as usize;
+        Position {
+            mpeg_frame,
+            abs: self.offsets[frame] - self.offsets[0],
+        }
+    }
+}

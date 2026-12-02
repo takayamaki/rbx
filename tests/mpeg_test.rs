@@ -14,6 +14,16 @@
 
 mod common;
 
+use common::{mp3_file, mp3_frame, vbr_frames, JOINT_STEREO};
+use rbx::mpeg::{self, Position};
+
+/// A LAME VBR file: the Xing frame (same header as the audio) and `count` audio frames.
+fn lame_vbr(count: usize) -> (Vec<i64>, Vec<u8>) {
+    let mut frames = vec![mp3_frame(128, 44100, JOINT_STEREO, Some("Xing"))];
+    frames.extend(vbr_frames(count, JOINT_STEREO));
+    mp3_file(&frames)
+}
+
 // Order: the most common file first (a VBR mp3 from LAME),
 // then CBR, then rarer file layouts, then files rbx refuses.
 
@@ -21,8 +31,20 @@ mod common;
 
 /// A LAME VBR mp3: the Xing frame is frame 0, and InMpegAbs points 8 frames before the cue.
 #[test]
-#[ignore = "not written yet"]
-fn lame_vbr_points_8_frames_before_the_cue() {}
+fn lame_vbr_points_8_frames_before_the_cue() {
+    let (offsets, file) = lame_vbr(40);
+    let index = mpeg::index(&file).unwrap();
+
+    // 500 ms = InFrame 75 = InMpegFrame 37 = 37 * 588 samples, in MPEG frame 18 (1152 samples each).
+    // 8 frames before that is frame 10, counting the Xing frame as frame 0.
+    assert_eq!(
+        index.position(500),
+        Position {
+            mpeg_frame: 37,
+            abs: offsets[10]
+        }
+    );
+}
 
 /// InMpegFrame is InFrame / 2 (1/75 s), rounded down.
 #[test]
