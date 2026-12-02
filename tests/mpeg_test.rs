@@ -81,8 +81,16 @@ fn cbr_has_no_positions() {
 
 /// An ID3 tag before the frames does not count: offsets start at the first frame.
 #[test]
-#[ignore = "not written yet"]
-fn offsets_start_after_the_id3_tag() {}
+fn offsets_start_after_the_id3_tag() {
+    let (offsets, frames) = lame_vbr(40);
+    // ID3v2.3 header with a 300-byte body (size in 7-bit bytes: 2 * 128 + 44)
+    let mut file = b"ID3\x03\x00\x00\x00\x00\x02\x2c".to_vec();
+    file.extend([0u8; 300]);
+    file.extend(frames);
+    let index = mpeg::index(&file).unwrap();
+
+    assert_eq!(index.position(500).abs, offsets[10]);
+}
 
 /// A VBR mp3 without a Xing frame counts from its first frame.
 #[test]

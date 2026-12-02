@@ -34,11 +34,17 @@ pub struct Index {
 pub fn index(file: &[u8]) -> Result<Index, String> {
     let mut offsets = Vec::new();
     let mut bitrates = Vec::new();
-    let mut at = 0usize;
+    let mut at = id3_size(file);
     while at + 4 <= file.len() {
         let header = u32::from_be_bytes([file[at], file[at + 1], file[at + 2], file[at + 3]]);
-        let bitrate = BITRATES_KBPS[(header >> 12 & 0xF) as usize] * 1000;
-        let len = (144 * bitrate / SAMPLE_RATE) as usize;
+        let bitrate_index = (header >> 12 & 0xF) as usize;
+        if header >> 21 != 0x7FF || bitrate_index == 0 || bitrate_index == 15 {
+            at += 1;
+            continue;
+        }
+        let bitrate = BITRATES_KBPS[bitrate_index] * 1000;
+        let padding = (header >> 9 & 1) as usize;
+        let len = (144 * bitrate / SAMPLE_RATE) as usize + padding;
         offsets.push(at as i64);
         bitrates.push(bitrate);
         at += len;
@@ -46,6 +52,19 @@ pub fn index(file: &[u8]) -> Result<Index, String> {
     // The first frame may be a Xing / Info frame with its own bitrate
     let vbr = bitrates.iter().skip(1).any(|&b| b != bitrates[1]);
     Ok(Index { offsets, vbr })
+}
+
+/// Bytes taken by an ID3v2 tag at the start of the file (0 without one).
+fn id3_size(file: &[u8]) -> usize {
+    if file.len() < 10 || &file[..3] != b"ID3" {
+        return 0;
+    }
+    // The size is 4 bytes of 7 bits; a footer adds 10 more bytes
+    let size = file[6..10]
+        .iter()
+        .fold(0usize, |n, &b| n << 7 | (b & 0x7F) as usize);
+    let footer = if file[5] & 0x10 != 0 { 10 } else { 0 };
+    10 + size + footer
 }
 
 impl Index {
