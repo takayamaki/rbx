@@ -1,0 +1,77 @@
+//! Positions inside an mp3 file that rekordbox keeps with each cue (`rbx::mpeg`).
+//! rekordbox stores InMpegFrame / InMpegAbs (and Out*) for cues on VBR mp3 files.
+//! The rules here were found by matching 136 cue positions that rekordbox wrote
+//! (65 VBR mp3 files, 44.1 kHz) against the frames of those files:
+//!
+//! - InMpegFrame is the cue position in 1/75 s: InFrame (1/150 s) / 2, rounded down.
+//! - InMpegAbs is the byte offset of the frame 8 frames before the cue,
+//!   counted from the first frame (rekordbox starts decoding there, so playback is ready at the cue).
+//! - The first frame is the first one whose header matches the next frame's.
+//!   A LAME Xing frame matches, so it counts as frame 0;
+//!   the Xing frame ffmpeg writes says "stereo" while the audio frames say "joint stereo",
+//!   so it does not count.
+//! - CBR files have 0 in both.
+
+mod common;
+
+// Order: the most common file first (a VBR mp3 from LAME),
+// then CBR, then rarer file layouts, then files rbx refuses.
+
+// --- VBR mp3 ---
+
+/// A LAME VBR mp3: the Xing frame is frame 0, and InMpegAbs points 8 frames before the cue.
+#[test]
+#[ignore = "not written yet"]
+fn lame_vbr_points_8_frames_before_the_cue() {}
+
+/// InMpegFrame is InFrame / 2 (1/75 s), rounded down.
+#[test]
+#[ignore = "not written yet"]
+fn mpeg_frame_is_half_of_the_cue_frame() {}
+
+// --- CBR mp3 ---
+
+/// A CBR mp3 has no positions: both are 0.
+#[test]
+#[ignore = "not written yet"]
+fn cbr_has_no_positions() {}
+
+// --- file layouts ---
+
+/// An ID3 tag before the frames does not count: offsets start at the first frame.
+#[test]
+#[ignore = "not written yet"]
+fn offsets_start_after_the_id3_tag() {}
+
+/// A VBR mp3 without a Xing frame counts from its first frame.
+#[test]
+#[ignore = "not written yet"]
+fn vbr_without_xing_counts_from_the_first_frame() {}
+
+/// ffmpeg's Xing frame has another channel mode than the audio frames, so counting starts after it.
+#[test]
+#[ignore = "not written yet"]
+fn ffmpeg_xing_frame_is_not_counted() {}
+
+/// A cue in the first 8 frames points at the first frame (InMpegAbs 0).
+#[test]
+#[ignore = "not written yet"]
+fn cue_near_the_start_points_at_the_first_frame() {}
+
+/// A cue whose position falls just short of a frame boundary still lands in the next frame,
+/// as rekordbox does (seen with InMpegFrame 7006 → frame 3576).
+#[test]
+#[ignore = "not written yet"]
+fn cue_just_before_a_frame_boundary() {}
+
+// --- files rbx refuses ---
+
+/// A VBR mp3 at a sample rate other than 44.1 kHz is refused: no rekordbox sample to check against.
+#[test]
+#[ignore = "not written yet"]
+fn refuses_vbr_at_other_sample_rates() {}
+
+/// A file with no MPEG frames (e.g. an m4a listed as mp3) is refused.
+#[test]
+#[ignore = "not written yet"]
+fn refuses_a_file_without_mpeg_frames() {}

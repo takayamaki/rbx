@@ -1821,6 +1821,36 @@ async fn cues_add_refuses_mp3_and_flac() {
     assert_eq!(positions, vec![(1000,)]);
 }
 
+// --- cues on mp3 files ---
+// rekordbox keeps a position inside the file with each cue on a VBR mp3
+// (InMpegFrame / InMpegAbs, OutMpegFrame / OutMpegAbs). rbx reads the file to compute it.
+// How the positions are computed is in mpeg_test.rs.
+
+/// `cues add` on a VBR mp3 writes InMpegFrame / InMpegAbs, in djmdCue and in contentCue.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn cues_add_on_vbr_mp3_writes_file_positions() {}
+
+/// A loop on a VBR mp3 also gets OutMpegFrame / OutMpegAbs.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn cues_add_loop_on_vbr_mp3_writes_out_positions() {}
+
+/// `cues update --msec` on a VBR mp3 computes the positions again.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn cues_update_on_vbr_mp3_moves_file_positions() {}
+
+/// `cues add` on a CBR mp3 writes 0 in the position columns, as rekordbox does.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn cues_add_on_cbr_mp3_writes_zero_positions() {}
+
+/// When the mp3 file cannot be read, nothing is written.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn cues_add_refuses_mp3_when_the_file_is_missing() {}
+
 // --- hot cue colors ---
 // Checked by coloring hot cues A-H on two tracks in rekordbox 7:
 // the 16 colors of the hot cue color menu, read left to right and top to bottom,
