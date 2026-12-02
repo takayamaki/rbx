@@ -1888,23 +1888,124 @@ async fn cues_add_on_vbr_mp3_writes_file_positions() {
 
 /// A loop on a VBR mp3 also gets OutMpegFrame / OutMpegAbs.
 #[tokio::test]
-#[ignore = "not written yet"]
-async fn cues_add_loop_on_vbr_mp3_writes_out_positions() {}
+async fn cues_add_loop_on_vbr_mp3_writes_out_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let offsets = seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(80)).await;
+
+    let assert = rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "cues",
+            "add",
+            "102",
+            "500",
+            "--out-msec",
+            "1000",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 1000 ms: InMpegFrame 75 = frame 38, decoding from frame 30
+    assert_eq!(
+        cue_positions(&pool, &cue_id).await,
+        (37, offsets[10], 75, offsets[30])
+    );
+}
 
 /// `cues update --msec` on a VBR mp3 computes the positions again.
 #[tokio::test]
-#[ignore = "not written yet"]
-async fn cues_update_on_vbr_mp3_moves_file_positions() {}
+async fn cues_update_on_vbr_mp3_moves_file_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let offsets = seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(80)).await;
+    let assert = rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "cues",
+            "add",
+            "102",
+            "500",
+            "--out-msec",
+            "1000",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "cues",
+            "update",
+            &cue_id,
+            "--msec",
+            "1000",
+            "--out-msec",
+            "1500",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+
+    // 1500 ms: InMpegFrame 112 = frame 57, decoding from frame 49
+    assert_eq!(
+        cue_positions(&pool, &cue_id).await,
+        (75, offsets[30], 112, offsets[49])
+    );
+}
 
 /// `cues add` on a CBR mp3 writes 0 in the position columns, as rekordbox does.
 #[tokio::test]
-#[ignore = "not written yet"]
-async fn cues_add_on_cbr_mp3_writes_zero_positions() {}
+async fn cues_add_on_cbr_mp3_writes_zero_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let frames: Vec<_> = (0..40)
+        .map(|_| common::mp3_frame(320, 44100, common::JOINT_STEREO, None))
+        .collect();
+    seed_mp3_track(&pool, dir.path(), &frames).await;
+
+    let assert = rbx_cmd(&db_path)
+        .args(["tracks", "cues", "add", "102", "500", "--execute"])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    assert_eq!(cue_positions(&pool, &cue_id).await, (0, 0, 0, 0));
+}
 
 /// When the mp3 file cannot be read, nothing is written.
 #[tokio::test]
-#[ignore = "not written yet"]
-async fn cues_add_refuses_mp3_when_the_file_is_missing() {}
+async fn cues_add_refuses_mp3_when_the_file_is_missing() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(40)).await;
+    std::fs::remove_file(dir.path().join("two.mp3")).unwrap();
+
+    let assert = rbx_cmd(&db_path)
+        .args(["tracks", "cues", "add", "102", "500", "--execute"])
+        .assert()
+        .code(3);
+    assert_eq!(stdout_json(&assert)["error"]["category"], "not_found");
+
+    let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM djmdCue")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}
 
 // --- hot cue colors ---
 // Checked by coloring hot cues A-H on two tracks in rekordbox 7:
