@@ -6,6 +6,10 @@
 
 /// rekordbox starts decoding this many frames before the cue.
 const PREROLL_FRAMES: i64 = 8;
+/// Samples added to the cue before finding its frame.
+/// The reason is not known: every value from 24 to 35 matches all 136 positions
+/// rekordbox wrote in the library, and nothing smaller or larger does. This is the middle.
+const FRAME_BOUNDARY_SLACK: i64 = 30;
 /// Samples in one MPEG-1 Layer III frame.
 const SAMPLES_PER_FRAME: i64 = 1152;
 const SAMPLE_RATE: i64 = 44100;
@@ -93,7 +97,7 @@ impl Index {
             };
         }
         let mpeg_frame = msec * 150 / 1000 / 2;
-        let sample = mpeg_frame * SAMPLE_RATE / 75;
+        let sample = mpeg_frame * SAMPLE_RATE / 75 + FRAME_BOUNDARY_SLACK;
         let frame = (sample / SAMPLES_PER_FRAME - PREROLL_FRAMES).max(0) as usize;
         Position {
             mpeg_frame,

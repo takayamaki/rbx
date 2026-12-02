@@ -115,14 +115,43 @@ fn ffmpeg_xing_frame_is_not_counted() {
 
 /// A cue in the first 8 frames points at the first frame (InMpegAbs 0).
 #[test]
-#[ignore = "not written yet"]
-fn cue_near_the_start_points_at_the_first_frame() {}
+fn cue_near_the_start_points_at_the_first_frame() {
+    let (offsets, file) = lame_vbr(40);
+    let index = mpeg::index(&file).unwrap();
+
+    // Pairs rekordbox wrote in LAME files:
+    // 98 ms (InMpegFrame 7, frame 3) → InMpegAbs 0,
+    // 262 ms (InMpegFrame 19, frame 9) → frame 1, just after the 417-byte Xing frame.
+    assert_eq!(
+        index.position(98),
+        Position {
+            mpeg_frame: 7,
+            abs: 0
+        }
+    );
+    assert_eq!(
+        index.position(262),
+        Position {
+            mpeg_frame: 19,
+            abs: offsets[1]
+        }
+    );
+    assert_eq!(offsets[1], 417);
+}
 
 /// A cue whose position falls just short of a frame boundary still lands in the next frame,
 /// as rekordbox does (seen with InMpegFrame 7006 → frame 3576).
 #[test]
-#[ignore = "not written yet"]
-fn cue_just_before_a_frame_boundary() {}
+fn cue_just_before_a_frame_boundary() {
+    let (offsets, file) = lame_vbr(3700);
+    let index = mpeg::index(&file).unwrap();
+
+    // 93424 ms = InMpegFrame 7006 = 4119528 samples = frame 3575.98.
+    // rekordbox seeks from frame 3568 (3576 - 8), as if the cue were in frame 3576.
+    // Matching all 136 positions in the library needs 24 to 35 samples added before
+    // dividing into frames; rbx adds 30.
+    assert_eq!(index.position(93424).abs, offsets[3568]);
+}
 
 // --- files rbx refuses ---
 
