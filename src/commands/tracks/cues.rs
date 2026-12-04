@@ -1,10 +1,13 @@
+use std::path::Path;
+
 use rbx::helpers::{generate_numeric_id, now_datetime};
+use rbx::mpeg::{self, Position};
 use rbx::output;
 use sqlx::sqlite::SqlitePool;
 use uuid::Uuid;
 
 use crate::cli::TrackCuesAction;
-use crate::commands::{db_error, resolve_track_summary};
+use crate::commands::{backup, db_error, resolve_track_summary};
 use crate::rows::CueRow;
 
 use super::content_cue;
@@ -14,35 +17,95 @@ fn msec_to_frame(msec: i64) -> i64 {
     msec * 150 / 1000
 }
 
-/// Refuses to place a cue on a file type whose extra position fields rbx cannot compute:
-/// VBR mp3 needs InMpegFrame / InMpegAbs, FLAC needs InPointSeekInfo.
-async fn check_position_format(
+/// rekordbox FileType of mp3 and FLAC files.
+const FILE_TYPE_MP3: i64 = 1;
+const FILE_TYPE_FLAC: i64 = 5;
+
+/// Where cues are inside the track's file, for the position columns
+/// (InMpegFrame / InMpegAbs, OutMpegFrame / OutMpegAbs).
+enum FilePositions {
+    /// Not an mp3: rekordbox writes 0 there.
+    None,
+    Mp3(mpeg::Index),
+}
+
+impl FilePositions {
+    fn at(&self, msec: i64) -> Position {
+        match self {
+            FilePositions::None => Position {
+                mpeg_frame: 0,
+                abs: 0,
+            },
+            FilePositions::Mp3(index) => index.position(msec),
+        }
+    }
+}
+
+/// Reads the track's file when its cues need a position inside it (mp3).
+/// FLAC is refused: rekordbox also stores InPointSeekInfo for it, which rbx does not compute.
+async fn file_positions(
     pool: &SqlitePool,
+    db_path: &Path,
     track_id: &str,
-) -> Result<Option<(serde_json::Value, i32)>, sqlx::Error> {
-    let (file_type,) =
-        sqlx::query_as::<_, (Option<i64>,)>("SELECT FileType FROM djmdContent WHERE ID = ?")
-            .bind(track_id)
-            .fetch_one(pool)
-            .await?;
-    let format = match file_type {
-        Some(1) => "mp3",
-        Some(5) => "FLAC",
-        _ => return Ok(None),
-    };
-    Ok(Some((
+) -> Result<FilePositions, (serde_json::Value, i32)> {
+    let (file_type, folder_path) = sqlx::query_as::<_, (Option<i64>, Option<String>)>(
+        "SELECT FileType, FolderPath FROM djmdContent WHERE ID = ?",
+    )
+    .bind(track_id)
+    .fetch_one(pool)
+    .await
+    .map_err(db_error)?;
+    match file_type {
+        Some(FILE_TYPE_MP3) => {}
+        Some(FILE_TYPE_FLAC) => {
+            return Err(refused(
+                "Cannot place cues on FLAC files yet: rekordbox also stores seek info \
+                 in the file that rbx does not compute",
+            ))
+        }
+        _ => return Ok(FilePositions::None),
+    }
+    let folder_path = folder_path.unwrap_or_default();
+    // FolderPath is a path on rekordbox's computer; find it through master.db's own place
+    let share = backup::registry_str(pool, "SyncAnalysisDataRootPath")
+        .await?
+        .unwrap_or_default();
+    let db_windows_dir = share
+        .strip_suffix("\\share")
+        .or_else(|| share.strip_suffix("/share"))
+        .unwrap_or(&share);
+    let db_dir = db_path.parent().unwrap_or(Path::new("."));
+    let file = rbx::backup::local_path(&folder_path, db_windows_dir, db_dir)
+        .and_then(|local| std::fs::read(&local).map_err(|e| format!("{}: {}", local.display(), e)))
+        .map_err(|e| {
+            (
+                output::error(
+                    "not_found",
+                    output::EXIT_NOT_FOUND,
+                    &format!(
+                        "Cannot read the mp3 file to find the cue's position in it: {}",
+                        e
+                    ),
+                    Some("Check that the drive with the file is mounted"),
+                ),
+                output::EXIT_NOT_FOUND,
+            )
+        })?;
+    mpeg::index(&file)
+        .map(FilePositions::Mp3)
+        .map_err(|e| refused(&format!("Cannot place cues on this mp3 file: {}", e)))
+}
+
+fn refused(message: &str) -> (serde_json::Value, i32) {
+    (
         output::error(
             "usage",
             output::EXIT_USAGE,
-            &format!(
-                "Cannot place cues on {} files yet: rekordbox also stores a position in the file \
-                 (MPEG frame offsets for VBR mp3, seek info for FLAC) that rbx does not compute",
-                format
-            ),
+            message,
             Some("Set this cue in rekordbox"),
         ),
         output::EXIT_USAGE,
-    )))
+    )
 }
 
 /// BeatLoopSize is the loop length in beats as numerator << 16 | denominator:
@@ -148,6 +211,7 @@ pub(crate) fn kind_to_slot(kind: i32) -> i32 {
 
 pub(crate) async fn handle_track_cues(
     pool: &SqlitePool,
+    db_path: &Path,
     action: TrackCuesAction,
 ) -> (serde_json::Value, i32) {
     match action {
@@ -210,7 +274,7 @@ pub(crate) async fn handle_track_cues(
                 beats,
                 active,
             };
-            handle_track_cue_add(pool, &track_id, cue, execute).await
+            handle_track_cue_add(pool, db_path, &track_id, cue, execute).await
         }
         TrackCuesAction::Update {
             cue_id,
@@ -226,7 +290,7 @@ pub(crate) async fn handle_track_cues(
                 color,
                 out_msec,
             };
-            handle_track_cue_update(pool, &cue_id, change, execute).await
+            handle_track_cue_update(pool, db_path, &cue_id, change, execute).await
         }
         TrackCuesAction::Delete { cue_id, execute } => {
             handle_track_cue_delete(pool, &cue_id, execute).await
@@ -297,6 +361,7 @@ impl CueShape {
 
 async fn handle_track_cue_add(
     pool: &SqlitePool,
+    db_path: &Path,
     track_id: &str,
     cue: NewCue,
     execute: bool,
@@ -361,11 +426,10 @@ async fn handle_track_cue_add(
         Err(e) => return db_error(e),
     };
 
-    match check_position_format(pool, track_id).await {
-        Ok(Some(refused)) => return refused,
-        Ok(None) => {}
-        Err(e) => return db_error(e),
-    }
+    let positions = match file_positions(pool, db_path, track_id).await {
+        Ok(p) => p,
+        Err(refused) => return refused,
+    };
 
     let kind_int = match kind {
         "memory" => 0,
@@ -555,6 +619,11 @@ async fn handle_track_cue_add(
             },
         ),
     };
+    let in_position = positions.at(msec);
+    let out_position = match out_msec {
+        Some(out) => positions.at(out),
+        None => FilePositions::None.at(0),
+    };
     sqlx::query("BEGIN").execute(pool).await.ok();
     let written = sqlx::query(
         "INSERT INTO djmdCue (ID, ContentID, InMsec, InFrame, InMpegFrame, InMpegAbs, \
@@ -562,10 +631,12 @@ async fn handle_track_cue_add(
          ActiveLoop, Comment, BeatLoopSize, CueMicrosec, \
          ContentUUID, UUID, rb_data_status, rb_local_data_status, rb_local_deleted, rb_local_synced, \
          created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 0, 0, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)"
     )
     .bind(&new_id).bind(track_id).bind(msec).bind(msec_to_frame(msec))
+    .bind(in_position.mpeg_frame).bind(in_position.abs)
     .bind(shape.out_msec).bind(shape.out_frame)
+    .bind(out_position.mpeg_frame).bind(out_position.abs)
     .bind(stored_kind).bind(shape.color).bind(shape.color_table_index)
     .bind(shape.active_loop).bind(&shape.comment).bind(shape.beat_loop_size).bind(shape.cue_microsec)
     .bind(&content_uuid).bind(&new_uuid)
@@ -610,6 +681,7 @@ struct CueChange {
 
 async fn handle_track_cue_update(
     pool: &SqlitePool,
+    db_path: &Path,
     cue_id: &str,
     change: CueChange,
     execute: bool,
@@ -658,13 +730,15 @@ async fn handle_track_cue_update(
             output::EXIT_USAGE,
         );
     }
-    if msec.is_some() || out_msec.is_some() {
-        match check_position_format(pool, cue.content_id()).await {
-            Ok(Some(refused)) => return refused,
-            Ok(None) => {}
-            Err(e) => return db_error(e),
+    // Only a move needs the file: color and comment changes work on any file type
+    let positions = if msec.is_some() || out_msec.is_some() {
+        match file_positions(pool, db_path, cue.content_id()).await {
+            Ok(p) => p,
+            Err(refused) => return refused,
         }
-    }
+    } else {
+        FilePositions::None
+    };
     let color_change = match color.as_deref() {
         None => None,
         Some("none") if !cue.is_memory() => Some(ColorChange::HotCue(RESET_HOT_CUE_COLOR)),
@@ -721,7 +795,10 @@ async fn handle_track_cue_update(
     let written = update_cue_row(
         pool,
         cue_id,
-        (msec, out_msec),
+        (
+            msec.map(|v| (v, positions.at(v))),
+            out_msec.map(|v| (v, positions.at(v))),
+        ),
         comment.as_deref(),
         color_change,
         &now,
@@ -755,22 +832,30 @@ enum ColorChange {
     HotCue(i32),
 }
 
+/// A new position: in ms, and inside the file.
+type Move = Option<(i64, Position)>;
+
 /// Changes the cue row in place, as rekordbox does (same ID).
 async fn update_cue_row(
     pool: &SqlitePool,
     cue_id: &str,
-    (msec, out_msec): (Option<i64>, Option<i64>),
+    (msec, out_msec): (Move, Move),
     comment: Option<&str>,
     color: Option<ColorChange>,
     now: &str,
 ) -> Result<(), sqlx::Error> {
-    if let Some(v) = out_msec {
-        sqlx::query("UPDATE djmdCue SET OutMsec = ?, OutFrame = ? WHERE ID = ?")
-            .bind(v)
-            .bind(msec_to_frame(v))
-            .bind(cue_id)
-            .execute(pool)
-            .await?;
+    if let Some((v, p)) = out_msec {
+        sqlx::query(
+            "UPDATE djmdCue SET OutMsec = ?, OutFrame = ?, OutMpegFrame = ?, OutMpegAbs = ? \
+             WHERE ID = ?",
+        )
+        .bind(v)
+        .bind(msec_to_frame(v))
+        .bind(p.mpeg_frame)
+        .bind(p.abs)
+        .bind(cue_id)
+        .execute(pool)
+        .await?;
     }
     let color_sql = match color {
         Some(ColorChange::MemoryCue(v)) => Some(("UPDATE djmdCue SET Color = ? WHERE ID = ?", v)),
@@ -782,13 +867,18 @@ async fn update_cue_row(
     if let Some((sql, v)) = color_sql {
         sqlx::query(sql).bind(v).bind(cue_id).execute(pool).await?;
     }
-    if let Some(v) = msec {
-        sqlx::query("UPDATE djmdCue SET InMsec = ?, InFrame = ? WHERE ID = ?")
-            .bind(v)
-            .bind(msec_to_frame(v))
-            .bind(cue_id)
-            .execute(pool)
-            .await?;
+    if let Some((v, p)) = msec {
+        sqlx::query(
+            "UPDATE djmdCue SET InMsec = ?, InFrame = ?, InMpegFrame = ?, InMpegAbs = ? \
+             WHERE ID = ?",
+        )
+        .bind(v)
+        .bind(msec_to_frame(v))
+        .bind(p.mpeg_frame)
+        .bind(p.abs)
+        .bind(cue_id)
+        .execute(pool)
+        .await?;
     }
     if let Some(v) = comment {
         sqlx::query("UPDATE djmdCue SET Comment = ? WHERE ID = ?")

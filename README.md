@@ -183,8 +183,14 @@ The memory cue pink is a light magenta (closer to hot cue violet), so hot cue 16
 
 Cues are written the way rekordbox writes them:
 the djmdCue row, the track's `contentCue` row (all its cues as JSON), and `djmdContent.CueUpdated`.
+On an mp3 track, rekordbox also keeps a position inside the file with each cue
+(`InMpegFrame` / `InMpegAbs`: the frame it starts decoding from, 8 frames before the cue).
+rbx reads the file (`FolderPath`, found through the drive mounts as `backup create` does) to compute it.
+CBR files get 0 there, as rekordbox writes.
+The rules were found by matching all 136 positions rekordbox wrote in one library (VBR, 44.1 kHz).
+VBR files at other sample rates are refused, because there was nothing to check them against.
 Not supported yet:
-placing cues on mp3 / FLAC files (rekordbox also stores an offset inside the file for those).
+placing cues on FLAC files (rekordbox also stores seek info for those).
 
 ### tracks grid
 

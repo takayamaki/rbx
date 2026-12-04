@@ -33,6 +33,7 @@ Rust source code.
 | `output.rs` | Structured JSON output helpers. Envelope builders (success/error/mutation) and exit code constants |
 | `playlist_xml.rs` | `masterPlaylists6.xml` node add / remove |
 | `backup.rs` | Library backup helpers: `contents.xml` values (`manifest`, `directory_array`, `db_id`) and Windows path mapping under WSL (`local_path`) |
+| `mpeg.rs` | mp3 frames: the position inside the file rekordbox keeps with each cue (`InMpegFrame` / `InMpegAbs`) |
 | `anlz.rs` | ANLZ analysis files: read / replace the PQTZ beat grid, remove sections |
 
 The layout follows the command tree: to change `rbx tracks cues add`, open `commands/tracks/cues.rs`. Its handler, its `describe` entry and its output schema live there together, so a new flag is added in one file.

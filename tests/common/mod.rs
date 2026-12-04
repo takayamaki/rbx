@@ -291,3 +291,77 @@ pub fn anlz_file(tags: &[Vec<u8>]) -> Vec<u8> {
     file.extend(body);
     file
 }
+
+/// Channel modes in an MPEG audio frame header.
+pub const STEREO: u8 = 0;
+pub const JOINT_STEREO: u8 = 1;
+
+/// One MPEG-1 Layer III frame with a zero body.
+/// Length is 144 * bitrate / sample rate bytes (no padding).
+/// With `xing`, the frame carries a Xing / Info tag where LAME and ffmpeg put it (byte 36).
+pub fn mp3_frame(kbps: u32, sample_rate: u32, mode: u8, xing: Option<&str>) -> Vec<u8> {
+    let bitrate_index = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ]
+    .iter()
+    .position(|&b| b == kbps)
+    .expect("MPEG-1 Layer III bitrate") as u8;
+    let rate_index = match sample_rate {
+        44100 => 0u8,
+        48000 => 1,
+        32000 => 2,
+        _ => panic!("MPEG-1 sample rate"),
+    };
+    let len = (144 * kbps * 1000 / sample_rate) as usize;
+    let mut frame = vec![0u8; len];
+    // sync, MPEG-1, Layer III, no CRC
+    frame[0] = 0xFF;
+    frame[1] = 0xFB;
+    frame[2] = bitrate_index << 4 | rate_index << 2;
+    frame[3] = mode << 6;
+    if let Some(tag) = xing {
+        frame[36..40].copy_from_slice(tag.as_bytes());
+    }
+    frame
+}
+
+/// The byte offset of each frame from the first one, and the frames joined.
+pub fn mp3_file(frames: &[Vec<u8>]) -> (Vec<i64>, Vec<u8>) {
+    let mut offsets = Vec::new();
+    let mut at = 0i64;
+    for f in frames {
+        offsets.push(at);
+        at += f.len() as i64;
+    }
+    (offsets, frames.concat())
+}
+
+/// A VBR stream of `count` audio frames at 44.1 kHz: bitrates take turns so frame lengths differ.
+pub fn vbr_frames(count: usize, mode: u8) -> Vec<Vec<u8>> {
+    let rates = [128, 160, 192, 256, 320, 224];
+    (0..count)
+        .map(|i| mp3_frame(rates[i % rates.len()], 44100, mode, None))
+        .collect()
+}
+
+/// One MPEG-2 Layer III frame (22.05 / 24 / 16 kHz, 576 samples) with a zero body.
+pub fn mp3_frame_mpeg2(kbps: u32, sample_rate: u32, mode: u8) -> Vec<u8> {
+    let bitrate_index = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+        .iter()
+        .position(|&b| b == kbps)
+        .expect("MPEG-2 Layer III bitrate") as u8;
+    let rate_index = match sample_rate {
+        22050 => 0u8,
+        24000 => 1,
+        16000 => 2,
+        _ => panic!("MPEG-2 sample rate"),
+    };
+    let len = (72 * kbps * 1000 / sample_rate) as usize;
+    let mut frame = vec![0u8; len];
+    // sync, MPEG-2, Layer III, no CRC
+    frame[0] = 0xFF;
+    frame[1] = 0xF3;
+    frame[2] = bitrate_index << 4 | rate_index << 2;
+    frame[3] = mode << 6;
+    frame
+}

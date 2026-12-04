@@ -132,7 +132,7 @@ pub(crate) async fn handle_tracks(
         TracksAction::BulkUpdate { file, execute } => {
             handle_tracks_bulk_update(pool, &file, execute).await
         }
-        TracksAction::Cues { action } => handle_track_cues(pool, action).await,
+        TracksAction::Cues { action } => handle_track_cues(pool, db_path, action).await,
         TracksAction::Grid { action } => grid::handle_track_grid(pool, db_path, action).await,
     }
 }

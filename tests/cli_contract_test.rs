@@ -1764,31 +1764,25 @@ async fn cues_add_eleventh_memory_cue_is_a_conflict() {
     assert_eq!(rows, 10);
 }
 
-/// mp3 (VBR needs MPEG frame offsets) and FLAC (needs seek info) are refused,
-/// because rbx cannot compute those fields yet. Moving a cue (update --msec) is
-/// refused for the same reason; changing its color or deleting it is fine.
+/// FLAC is refused (rekordbox also stores seek info for it, which rbx cannot compute yet).
+/// Moving a cue (update --msec) is refused for the same reason;
+/// changing its color or deleting it is fine.
 #[tokio::test]
-async fn cues_add_refuses_mp3_and_flac() {
+async fn cues_add_refuses_flac() {
     let (db_path, _dir) = common::setup_db().await;
     let pool = common::open_pool(&db_path).await;
     seed_rekordbox_cue(&pool).await;
-    // rekordbox FileType: 1 = mp3, 5 = FLAC
-    sqlx::query("UPDATE djmdContent SET FileType = 1 WHERE ID = '102'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE djmdContent SET FileType = 5 WHERE ID = '101'")
+    // rekordbox FileType: 5 = FLAC. Cue 900 is on track 102.
+    sqlx::query("UPDATE djmdContent SET FileType = 5 WHERE ID = '102'")
         .execute(&pool)
         .await
         .unwrap();
 
-    for track in ["101", "102"] {
-        let assert = rbx_cmd(&db_path)
-            .args(["tracks", "cues", "add", track, "30000", "--execute"])
-            .assert()
-            .code(2);
-        assert_eq!(stdout_json(&assert)["error"]["category"], "usage");
-    }
+    let assert = rbx_cmd(&db_path)
+        .args(["tracks", "cues", "add", "102", "30000", "--execute"])
+        .assert()
+        .code(2);
+    assert_eq!(stdout_json(&assert)["error"]["category"], "usage");
     rbx_cmd(&db_path)
         .args([
             "tracks",
@@ -1819,6 +1813,198 @@ async fn cues_add_refuses_mp3_and_flac() {
         .await
         .unwrap();
     assert_eq!(positions, vec![(1000,)]);
+}
+
+// --- cues on mp3 files ---
+// rekordbox keeps a position inside the file with each cue on a VBR mp3
+// (InMpegFrame / InMpegAbs, OutMpegFrame / OutMpegAbs). rbx reads the file to compute it.
+// How the positions are computed is in mpeg_test.rs.
+
+/// Makes track 102 an mp3 (FileType 1) whose file holds `frames`, and returns the frame offsets.
+async fn seed_mp3_track(
+    pool: &sqlx::SqlitePool,
+    dir: &std::path::Path,
+    frames: &[Vec<u8>],
+) -> Vec<i64> {
+    let (offsets, file) = common::mp3_file(frames);
+    let path = dir.join("two.mp3");
+    std::fs::write(&path, file).unwrap();
+    sqlx::query("UPDATE djmdContent SET FileType = 1, FolderPath = ? WHERE ID = '102'")
+        .bind(path.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    offsets
+}
+
+/// A LAME VBR stream: a Xing frame, then audio frames of changing bitrates.
+fn lame_vbr_frames(count: usize) -> Vec<Vec<u8>> {
+    let mut frames = vec![common::mp3_frame(
+        128,
+        44100,
+        common::JOINT_STEREO,
+        Some("Xing"),
+    )];
+    frames.extend(common::vbr_frames(count, common::JOINT_STEREO));
+    frames
+}
+
+/// The position columns of one cue: InMpegFrame, InMpegAbs, OutMpegFrame, OutMpegAbs.
+async fn cue_positions(pool: &sqlx::SqlitePool, cue_id: &str) -> (i64, i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT InMpegFrame, InMpegAbs, OutMpegFrame, OutMpegAbs FROM djmdCue WHERE ID = ?",
+    )
+    .bind(cue_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn cues_add_on_vbr_mp3_writes_file_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let offsets = seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(40)).await;
+
+    let assert = rbx_cmd(&db_path)
+        .args(["tracks", "cues", "add", "102", "500", "--execute"])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 500 ms: InMpegFrame 37, decoding from frame 10 (see mpeg_test.rs)
+    assert_eq!(cue_positions(&pool, &cue_id).await, (37, offsets[10], 0, 0));
+    let (cues,): (String,) = sqlx::query_as("SELECT Cues FROM contentCue WHERE ContentID = '102'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let entry = &serde_json::from_str::<serde_json::Value>(&cues).unwrap()[0];
+    assert_eq!(entry["InMpegFrame"], 37);
+    assert_eq!(entry["InMpegAbs"], offsets[10]);
+}
+
+/// A loop on a VBR mp3 also gets OutMpegFrame / OutMpegAbs.
+#[tokio::test]
+async fn cues_add_loop_on_vbr_mp3_writes_out_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let offsets = seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(80)).await;
+
+    let assert = rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "cues",
+            "add",
+            "102",
+            "500",
+            "--out-msec",
+            "1000",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 1000 ms: InMpegFrame 75 = frame 38, decoding from frame 30
+    assert_eq!(
+        cue_positions(&pool, &cue_id).await,
+        (37, offsets[10], 75, offsets[30])
+    );
+}
+
+/// `cues update --msec` on a VBR mp3 computes the positions again.
+#[tokio::test]
+async fn cues_update_on_vbr_mp3_moves_file_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let offsets = seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(80)).await;
+    let assert = rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "cues",
+            "add",
+            "102",
+            "500",
+            "--out-msec",
+            "1000",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "cues",
+            "update",
+            &cue_id,
+            "--msec",
+            "1000",
+            "--out-msec",
+            "1500",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+
+    // 1500 ms: InMpegFrame 112 = frame 57, decoding from frame 49
+    assert_eq!(
+        cue_positions(&pool, &cue_id).await,
+        (75, offsets[30], 112, offsets[49])
+    );
+}
+
+/// `cues add` on a CBR mp3 writes 0 in the position columns, as rekordbox does.
+#[tokio::test]
+async fn cues_add_on_cbr_mp3_writes_zero_positions() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    let frames: Vec<_> = (0..40)
+        .map(|_| common::mp3_frame(320, 44100, common::JOINT_STEREO, None))
+        .collect();
+    seed_mp3_track(&pool, dir.path(), &frames).await;
+
+    let assert = rbx_cmd(&db_path)
+        .args(["tracks", "cues", "add", "102", "500", "--execute"])
+        .assert()
+        .code(0);
+    let cue_id = stdout_json(&assert)["result"]["cue_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    assert_eq!(cue_positions(&pool, &cue_id).await, (0, 0, 0, 0));
+}
+
+/// When the mp3 file cannot be read, nothing is written.
+#[tokio::test]
+async fn cues_add_refuses_mp3_when_the_file_is_missing() {
+    let (db_path, dir) = common::setup_db().await;
+    let pool = common::open_pool(&db_path).await;
+    seed_mp3_track(&pool, dir.path(), &lame_vbr_frames(40)).await;
+    std::fs::remove_file(dir.path().join("two.mp3")).unwrap();
+
+    let assert = rbx_cmd(&db_path)
+        .args(["tracks", "cues", "add", "102", "500", "--execute"])
+        .assert()
+        .code(3);
+    assert_eq!(stdout_json(&assert)["error"]["category"], "not_found");
+
+    let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM djmdCue")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
 }
 
 // --- hot cue colors ---
