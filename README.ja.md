@@ -190,6 +190,7 @@ rbx tracks grid copy <from_id> <to_id> --offset-ms 7 --execute
 PQT2 が無ければ rekordbox は PQTZ のグリッドを表示する（rekordbox 7 で確認）。
 一覧の BPM（`djmdContent.BPM`）はグリッドから更新されないので、これも写す。
 ずれは、両方のグリッドで同じ BPM の拍どうしの距離の中央値。
+ずらして写し先の頭より前に来る拍は書かない。
 写し先の元のファイルは隣に `*.rbx-backup` として残す（最初のバックアップは上書きしない）。
 実行前に rekordbox を閉じること。
 
