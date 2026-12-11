@@ -2775,8 +2775,29 @@ async fn grid_copy_offset_ms_overrides_the_measurement() {
 /// Beats that the offset would move before the start of the target are left out
 /// (the target starts with less silence), instead of piling up at 0 ms.
 #[tokio::test]
-#[ignore = "not written yet"]
-async fn grid_copy_leaves_out_beats_before_the_start() {}
+async fn grid_copy_leaves_out_beats_before_the_start() {
+    let (db_path, _dir) = common::setup_db().await;
+    seed_grids(&db_path, &source_grid(), &target_grid()).await;
+
+    // 107 and 607 move before 0; 1107 lands at 107
+    rbx_cmd(&db_path)
+        .args([
+            "tracks",
+            "grid",
+            "copy",
+            "101",
+            "102",
+            "--offset-ms",
+            "1000",
+            "--execute",
+        ])
+        .assert()
+        .code(0);
+
+    let beats = rbx::anlz::read_beats(&read_share(&db_path, DST_ANLZ)).unwrap();
+    assert_eq!(beats.len(), source_grid().len() - 2);
+    assert_eq!((beats[0].beat, beats[0].ms), (3, 107));
+}
 
 /// A beat that lands exactly at 0 ms is kept.
 #[tokio::test]

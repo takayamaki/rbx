@@ -145,11 +145,12 @@ async fn handle_grid_copy(
             output::EXIT_USAGE,
         );
     };
+    // Beats that would move before the start of the target are left out, not moved to 0 ms
     let shifted: Vec<Beat> = source_beats
         .iter()
-        .map(|b| Beat {
-            ms: (b.ms as i64 - offset).max(0) as u32,
-            ..*b
+        .filter_map(|b| {
+            let ms = u32::try_from(b.ms as i64 - offset).ok()?;
+            Some(Beat { ms, ..*b })
         })
         .collect();
 
