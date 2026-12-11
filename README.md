@@ -207,6 +207,7 @@ and removes the target's PQT2 (`ANLZ0000.EXT`), a second form of the grid that i
 Without PQT2, rekordbox shows the PQTZ grid (checked in rekordbox 7).
 The list BPM (`djmdContent.BPM`) is copied too, because rekordbox does not update it from the grid.
 The offset is the median distance between beats where both grids share a tempo.
+Beats that the offset moves before the start of the target are left out.
 The target's original files are kept next to them as `*.rbx-backup` (the first backup is never replaced).
 Close rekordbox before running it.
 
