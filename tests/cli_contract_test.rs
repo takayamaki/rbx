@@ -2772,6 +2772,17 @@ async fn grid_copy_offset_ms_overrides_the_measurement() {
     assert_eq!(beats[0].ms, 110, "107 - (-3)");
 }
 
+/// Beats that the offset would move before the start of the target are left out
+/// (the target starts with less silence), instead of piling up at 0 ms.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn grid_copy_leaves_out_beats_before_the_start() {}
+
+/// A beat that lands exactly at 0 ms is kept.
+#[tokio::test]
+#[ignore = "not written yet"]
+async fn grid_copy_keeps_a_beat_at_zero() {}
+
 /// The original .DAT and .EXT of the target are kept next to them before they are changed.
 #[tokio::test]
 async fn grid_copy_keeps_a_backup_of_the_original_files() {
